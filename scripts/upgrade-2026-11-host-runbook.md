@@ -8,6 +8,33 @@ Why: Node/Brotli CVE-2026-111497 in storage-api, postgres-meta, studio and power
 (nginx 1.19.9, end of life) is the public gateway; PostgreSQL 15.14 lacks the fixes of 15.15–15.20.
 The institute's Apache has rejected `Content-Encoding: br` requests since 2026-11-19 — a stopgap.
 
+## Outcome (2026-11-27)
+
+Run on **Friday 27 November** after the host OS update instead of Saturday; S0–S12 all passed.
+S10 (end of lossless rollback) at 19:35:23 UTC, Envoy live since 19:44 UTC. Record count 122,321
+before and after; auth migrations 77 → 82, storage 62 → 80; PowerSync kept `powersync_18_58a7`
+without a re-snapshot; #437: 55 trees on 24 plots renumbered (check: `scripts/oneoff/437-renumber-stats.sql`).
+Prod runs a local branch `upgrade-2026-11` at `965684a`.
+
+Deviations from the steps below, to carry into the next window:
+
+- **Prod cannot `git fetch` from GitHub** (`Permission denied (publickey)`). The branch was pushed from
+  the Mac through the control socket instead:
+  `GIT_SSH_COMMAND="ssh -S ~/.ssh/cm-ciP" git push ciP:/home/sadmin/TFM-Server refs/remotes/origin/upgrade-2026-11:refs/remotes/origin/upgrade-2026-11`,
+  then `git checkout -b upgrade-2026-11 origin/upgrade-2026-11` on the host.
+- **The institute's Apache now masks `Server:`** (always `Apache`). Tell the gateways apart by
+  `WWW-Authenticate` on `/`: `Basic realm="kong"` vs `Basic realm="http://ci.thuenen.de/"` (Envoy).
+- **S0 gate:** `records_guard.write_log` does not log every write (last entry 2026-11-23 while
+  records were written on the 27th). Use `select max(updated_at) from public.records`.
+- **The backup at 18:06 was cut off by the reboot** (0-byte and partial dumps; the prune step removed
+  them). Take the Friday dump after the reboot, not before it.
+- **The S12 backup replaces the same-day dump**: the prune keeps one dump per day, so the pre-upgrade
+  dump `db_20261127_182335` was deleted on the host. Keep the off-host copy (Mac) until the snapshots are removed.
+- The backup container is always `unhealthy` (its healthcheck probes `localhost:5432`); dumps work.
+- MongoDB storage is 15.8 GB, not 9 GB; PGDATA copy 34.4 GB, ~16 min.
+- A recovery mail requested without `redirect_to` lands on `SITE_URL` (github.io root, 404). The
+  documentation's own form passes `redirect_to`; consider `SITE_URL=…/TFM-Documentation`.
+
 ## Rules for the window
 
 1. Until step S12 every `docker compose up -d` names **one service** and carries `--no-deps`.
@@ -409,6 +436,8 @@ In this order:
 3. auth log for `refresh_token_already_used`; PowerSync log for errors, its memory against the
    1000 MB heap cap; `pg_replication_slots` lag; free disk.
 4. First `view_records_details` timeouts are a cold cache, see S4.
+5. #437 still in place: `scripts/oneoff/437-renumber-stats.sql` → 55 trees, 24 plots, 0 duplicates.
+   Fewer means a device uploaded an old state over a renumbered plot.
 
 Tripwire: an unexplained client-facing anomaly → `scripts/gateway-switch.sh kong`, then diagnose.
 
