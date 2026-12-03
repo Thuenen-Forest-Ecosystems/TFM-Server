@@ -66,6 +66,7 @@ AS $BODY$
 -- 
 
 /*Inhalt*/
+--2. Plotstatistiken
 --2.5 Statistik zu nicht begehbaren Traktecken wegen ASP
 select --r.id,
        --r.responsible_state, 

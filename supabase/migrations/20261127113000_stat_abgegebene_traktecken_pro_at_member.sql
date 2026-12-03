@@ -63,56 +63,66 @@ AS $BODY$
 --             damit auch die Organisation Thuenen (BIL) und Dienstleister Daten erhalten.
 
 /*Inhalt*/
---1.1 Statistik abgegebener Trakte pro Inventurtrupp (letztes Datum) 
+--1. Truppstatistik
+--1.1 Statistik abgegebener Trakte
+--1.1.2 Statistik abgegebener Trakte pro Inventurtrupp und Truppmitarbeiter
 select --responsible_state,               --uuid
-       lil,                             --Landesinventurleitung text
-       --cluster_id,                      --uuid des Traktes
-       cluster_name,                    --Traktnummer integer
-       plot_name,                       --Trakteckennummer smallint       
-       troop_name,                      --Trupp text
-       kt,                              --Kontrolltrupp? boolean
-       completed_at_survey_troop as abgabedatum, --Abgabedatum 
-       truppmitglied,    --Name Truppmitglied (welches geliefert hat)
-       foreststatus27 as wald2027,      --Waldentscheid2027
-       begehbar27 as begehbar2027      --Begehbarkeit2027
-       --responsible_administration,      --
-       --responsible_provider,            --
-       --responsible_troop                --uuid des Trupps
-  from ( select r1.responsible_state, o1.name as lil, r1.cluster_id, r1.cluster_name, r1.plot_name, r1.responsible_administration, r1.responsible_provider, r1.responsible_troop, t1.name as troop_name, t1.is_control_troop as kt, 
-                r1.completed_at_survey_troop, 
-                CAST(r1.properties ->> 'forest_status' as integer) as foreststatus27, 
-                CAST(r1.properties ->> 'accessibility' as integer) as begehbar27,
-                z.updated_by as troop_member_id, 
-                z.user_name as truppmitglied
-           from public.view_records_details as r1 
-           join public.troop as t1 
-             on r1.last_survey_troop = t1.id 
-           join public.organizations as o1 
-             on r1.responsible_state = o1.id 
-           join (select r.cluster_name, r.plot_name, r.last_survey_troop, r.completed_at_survey_troop,
-                        c.responsible_troop, c.completed_at_troop, c.updated_at, c.updated_by, up.user_name
-                   from public.view_records_details as r
-                   join public.record_changes as c
-                     on r.last_survey_troop = c.responsible_troop and r.completed_at_survey_troop = c.completed_at_troop
-                   join public.troop_members tm 
-                     on c.updated_by  = tm.user_id
-                   join public.users_profile up 
-                     on tm.user_id = up.id) as z
-             on r1.cluster_name = z.cluster_name
-               and r1.plot_name = z.plot_name
-               and r1.last_survey_troop = z.last_survey_troop
-               and r1.completed_at_survey_troop = z.completed_at_troop
-           where r1.cluster_name < 1000000000 and (r1.cluster_name not between 9999900 and 10000000) 
-             and r1.last_survey_troop is not null and r1.completed_at_survey_troop is not null 
-             and (   r1.responsible_administration::text = user_id_uebergabe 
-                  or r1.responsible_state::text = user_id_uebergabe 
-                  or r1.responsible_provider::text = user_id_uebergabe 
-                  or r1.last_survey_troop::text = user_id_uebergabe
-                  or r1.last_control_troop::text = user_id_uebergabe
-                 )
-       ) as t 
-  --group by responsible_state, lil, cluster_id, cluster_name, plot_name, responsible_administration, responsible_provider, responsible_troop, troop_name, kt, foreststatus27, begehbar27 
-  order by lil, troop_name, cluster_name, plot_name;
+       y.lil,                             --Landesinventurleitung text
+       y.cluster_name,                    --Traktnummer integer
+       y.plot_name,                       --Trakteckennummer smallint       
+       y.troop_name,                      --Trupp text
+       y.kt,                              --Kontrolltrupp? boolean
+       coalesce(x.completed_at_troop,y.completed_at_survey_troop) as abgabedatum, --Abgabedatum 
+       coalesce(x.user_name, y.user_name) as truppmitglied,    --Name Truppmitglied (welches geliefert hat)
+       y.foreststatus27 as wald2027,      --Waldentscheid2027
+       y.begehbar27 as begehbar2027      --Begehbarkeit2027
+                   from ( select o.name as lil, r.cluster_name, r.plot_name, r.last_survey_troop, t.name as troop_name, t.is_control_troop as kt,
+                                 r.completed_at_survey_troop,
+                                 CAST(r.properties ->> 'forest_status' as integer) as foreststatus27, 
+                                 CAST(r.properties ->> 'accessibility' as integer) as begehbar27,
+                                 r.updated_by as last_updated_by, up.user_name
+                            from public.view_records_details as r
+                            left outer join public.troop_members tm 
+                              on r.updated_by  = tm.user_id and r.last_survey_troop = tm.troop_id
+                            left outer join public.users_profile up 
+                              on tm.user_id = up.id 
+                            join public.troop as t
+                              on r.last_survey_troop = t.id 
+                            join public.organizations as o
+                              on r.responsible_state = o.id 
+                            where r.cluster_name < 1000000000 and (r.cluster_name not between 9999900 and 10000000) 
+                              and r.last_survey_troop is not null and r.completed_at_survey_troop is not null
+                              and (   r.responsible_administration::text = user_id_uebergabe 
+                                   or r.responsible_state::text = user_id_uebergabe 
+                                   or r.responsible_provider::text = user_id_uebergabe 
+                                   or r.last_survey_troop::text = user_id_uebergabe
+                                   or r.last_control_troop::text = user_id_uebergabe
+                                  )
+                        ) as y
+                   left outer join (select c.cluster_name, c.plot_name, c.responsible_troop, c.completed_at_troop, c.updated_at, c.updated_by, c.max_updated_at, c.row_updated_by, up.user_name
+                                      from (select cluster_name, plot_name, responsible_administration, responsible_state, responsible_provider, responsible_troop, completed_at_troop, updated_at, updated_by,
+                                                   max(updated_at) OVER(PARTITION BY cluster_name, plot_name, responsible_troop ORDER BY cluster_name, plot_name, responsible_troop) as max_updated_at
+                                                   ,row_number() OVER(PARTITION BY cluster_name, plot_name, responsible_troop, completed_at_troop ORDER BY cluster_name, plot_name, responsible_troop, completed_at_troop) as row_updated_by
+                                              from public.record_changes
+                                              where cluster_name < 1000000000 and (cluster_name not between 9999900 and 10000000)
+                                                and responsible_troop is not null and completed_at_troop is not null
+                                                and updated_by is not null
+                                                and (   responsible_administration::text = user_id_uebergabe 
+                                                     or responsible_state::text = user_id_uebergabe 
+                                                     or responsible_provider::text = user_id_uebergabe 
+                                                     or responsible_troop::text = user_id_uebergabe
+                                                    )
+                                           ) as c
+                                      join public.troop_members tm 
+                                        on c.updated_by  = tm.user_id and c.responsible_troop = tm.troop_id
+                                      join public.users_profile up 
+                                        on tm.user_id = up.id 
+                                      where c.updated_at = c.max_updated_at
+                                      ) as x
+                     on y.cluster_name = x.cluster_name and y.plot_name = x.plot_name 
+                     and y.last_survey_troop = x.responsible_troop 
+                     and y.completed_at_survey_troop = x.completed_at_troop   
+  order by y.lil, y.troop_name, y.cluster_name, y.plot_name;
 $BODY$;
 
 COMMENT ON FUNCTION public.stat_abgegebene_traktecken_pro_at_member(text) IS
@@ -122,22 +132,5 @@ GRANT EXECUTE ON FUNCTION public.stat_abgegebene_traktecken_pro_at_member(text) 
 
 NOTIFY pgrst, 'reload schema';
 
---select up.user_name, r.*  
---from public.records r
---join public.troop_members tm 
---on r.updated_by  = tm.user_id
---join public.users_profile up 
---on tm.user_id = up.id 
---where cluster_name = 16507
 
 
-
---select r.cluster_name, r.plot_name, r.last_survey_troop, r.completed_at_survey_troop,
---       c.responsible_troop, c.completed_at_troop, c.updated_at, c.updated_by, up.user_name
---  from public.view_records_details as r
---  join public.record_changes as c
---    on r.last_survey_troop = c.responsible_troop and r.completed_at_survey_troop = c.completed_at_troop
---  join public.troop_members tm 
---    on c.updated_by  = tm.user_id
---  join public.users_profile up 
---    on tm.user_id = up.id

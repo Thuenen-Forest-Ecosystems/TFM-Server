@@ -41,6 +41,7 @@ AS $BODY$
 --select public.stat_abgegebene_traktecken_pro_monat('3889fc5b-503f-495b-8f06-60c3e06cd8ae'); = LIL ST
 --select public.stat_abgegebene_traktecken_pro_monat('460faca2-d7ae-499c-a972-09701d42de76'); = KT-Thünen Bayern
 --select * from public.stat_abgegebene_traktecken_pro_monat('cee0b61d-4e42-4ef0-b910-bc2388632a49'); = Thünen Los 4 Bayern Ost
+--select * from public.stat_abgegebene_traktecken_pro_monat('ee2ea837-8eaa-44cb-a1ba-95ef4c915355'); = Sachsen Los 3 Bieg Ent-Thing
 
 --
 
