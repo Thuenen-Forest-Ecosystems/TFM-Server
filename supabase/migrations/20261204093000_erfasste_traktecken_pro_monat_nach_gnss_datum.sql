@@ -6,6 +6,10 @@
 -- Monat anhand des GNSS-Datums. Falls kein GNSS-Datum vorhanden ist, wurde 
 -- das Abgabedatum eingesetzt.
 --
+--Änderungsprotokoll:
+--20261209: Abfrage durch KI (Gemini) optimieren lassen, dadurch hat sich die 
+--          Laufzeit von 7,5 Sek auf 3,5 Sek reduziert
+--
 -- Genutzt in TFM-Documentation:
 --   components/statistics/TroopStatistics/...vue
 -- ============================================================================
@@ -34,6 +38,10 @@ LANGUAGE sql
 STABLE
 SECURITY INVOKER
 AS $BODY$
+/*Änderungsprotokoll:*/
+--20261209: Abfrage durch KI (Gemini) optimieren lassen, dadurch hat sich die 
+--          Laufzeit von 7,5 Sek auf 3,5 Sek reduziert
+
 /*Relevante Tabellen*/
 --select * from public.organizations 
 --select * from public.troop 
@@ -46,7 +54,7 @@ AS $BODY$
 --select * from public.stat_erfasste_traktecken_pro_monat_nach_gnss_datum('3889fc5b-503f-495b-8f06-60c3e06cd8ae'); = LIL ST
 --select public.stat_erfasste_traktecken_pro_monat_nach_gnss_datum('460faca2-d7ae-499c-a972-09701d42de76'); = KT-Thünen Bayern
 --select * from public.stat_erfasste_traktecken_pro_monat_nach_gnss_datum('cee0b61d-4e42-4ef0-b910-bc2388632a49'); = Thünen Los 4 Bayern Ost
---select * from public.stat_erfasste_traktecken_pro_monat_nach_gnss_datum('ee2ea837-8eaa-44cb-a1ba-95ef4c915355');
+--select * from public.stat_erfasste_traktecken_pro_monat_nach_gnss_datum('80980439-31fe-47b2-bbf3-312c2c06b90c'); = Thünen
 
 --
 
@@ -71,51 +79,54 @@ AS $BODY$
 --1. Truppstatistik
 --1.1 Statistik abgegebener Trakte
 --1.1.3 Statistik erfasster Traktecken im Feld pro Inventurtrupp und Monat nach GNSS-Datum (letztes Datum) 
-SELECT t.lil, t.troop_name, t.kt, t.monat 
-       ,count(*) as erfasste_ecken
-       ,sum(case when foreststatus27 in (3,4,5) then 1 else 0 end) as davon_wald_ecken
-       ,sum(case when foreststatus27 in (3,4,5) and begehbar27 = 1 then 1 else 0 end) as davon_begehbare_wald_ecken
-       ,sum(case when foreststatus27 in (3,5) then 1 else 0 end) as davon_holzboden_ecken
-       ,sum(case when foreststatus27 in (3,5) and begehbar27 = 1 then 1 else 0 end) as davon_begehbare_holzboden_ecken
-       ,d.workdays as feld_tage
-       ,sum(case when foreststatus27 in (3,4,5) then 1 else 0 end)::numeric / d.workdays::numeric as waldecken_pro_feld_tag
-  from ( select  o.name as lil, r.cluster_name, r.plot_name, t.name as troop_name, t.is_control_troop as kt
-                ,coalesce(to_char(gnss_measured_at, 'YYYY-MM'), to_char(completed_at_survey_troop, 'YYYY-MM')) as monat
-                ,CAST(r.properties ->> 'forest_status' AS integer) as foreststatus27
-                ,CAST(r.properties ->> 'accessibility' AS integer) as begehbar27
-                ,to_char(r.gnss_measured_at, 'YYYY-MM-DD') as gnss_zp --Zeitpunkt
-	       from public.view_records_details as r
-           join public.troop as t
-	         on r.last_survey_troop = t.id
-           join public.organizations as o
-             on r.responsible_state = o.id
-	       where cluster_name < 1000000000 and (cluster_name not between 9999900 and 10000000) 
-             and last_survey_troop is not null and completed_at_survey_troop is not null  
-             and (   r.responsible_administration::text = user_id 
-                  or r.responsible_state::text = user_id 
-                  or r.responsible_provider::text = user_id 
-                  or r.last_survey_troop::text = user_id
-                  or r.last_control_troop::text = user_id
-                 )
-        ) as t
-  join ( select monat, count(*) as workdays
-           from (select distinct  coalesce(to_char(gnss_measured_at, 'YYYY-MM'), to_char(completed_at_survey_troop, 'YYYY-MM')) as monat
-                                 ,coalesce(to_char(gnss_measured_at, 'YYYY-MM-DD'), to_char(completed_at_survey_troop, 'YYYY-MM-DD')) as gnss_zp --Zeitpunkt
-	               from public.view_records_details as r
-                   where cluster_name < 1000000000 and (cluster_name not between 9999900 and 10000000) 
-                     and last_survey_troop is not null and completed_at_survey_troop is not null  
-                     and (   r.responsible_administration::text = user_id 
-                          or r.responsible_state::text = user_id 
-                          or r.responsible_provider::text = user_id 
-                          or r.last_survey_troop::text = user_id
-                          or r.last_control_troop::text = user_id
-                         )
-                ) as a
-           group by monat
-       ) as d
-    on t.monat = d.monat
-  group by t.lil, t.troop_name, t.kt, t.monat, d.workdays
-  order by t.lil, t.troop_name, t.kt, t.monat
+WITH base_records AS (
+    SELECT 
+        r.responsible_state,
+        r.last_survey_troop,
+        -- Direktes Berechnen der Basis-Datumswerte als DATE (schneller als zweifaches to_char)
+        COALESCE(r.gnss_measured_at, r.completed_at_survey_troop)::date AS work_date,
+        (r.properties ->> 'forest_status')::integer AS foreststatus27,
+        (r.properties ->> 'accessibility')::integer AS begehbar27
+    FROM public.view_records_details AS r
+    WHERE r.cluster_name < 1000000000 
+      AND r.cluster_name NOT BETWEEN 9999900 AND 10000000
+      AND r.last_survey_troop IS NOT NULL 
+      AND r.completed_at_survey_troop IS NOT NULL
+      AND user_id IN (
+          r.responsible_administration::text,
+          r.responsible_state::text,
+          r.responsible_provider::text,
+          r.last_survey_troop::text,
+          r.last_control_troop::text
+      )
+),
+monthly_workdays AS (
+    SELECT 
+        responsible_state,
+        last_survey_troop,
+        date_trunc('month', work_date) AS monat_date,
+        COUNT(DISTINCT work_date) AS workdays
+    FROM base_records
+    GROUP BY responsible_state, last_survey_troop, date_trunc('month', work_date)
+)
+SELECT 
+    o.name AS lil, 
+    t.name AS troop_name, 
+    t.is_control_troop AS kt, 
+    to_char(mw.monat_date, 'YYYY-MM') AS monat,
+    COUNT(*) AS erfasste_ecken,
+    COUNT(*) FILTER (WHERE b.foreststatus27 IN (3,4,5)) AS davon_wald_ecken,
+    COUNT(*) FILTER (WHERE b.foreststatus27 IN (3,4,5) AND b.begehbar27 = 1) AS davon_begehbare_wald_ecken,
+    COUNT(*) FILTER (WHERE b.foreststatus27 IN (3,5)) AS davon_holzboden_ecken,
+    COUNT(*) FILTER (WHERE b.foreststatus27 IN (3,5) AND b.begehbar27 = 1) AS davon_begehbare_holzboden_ecken,
+    mw.workdays AS feld_tage,
+    COUNT(*) FILTER (WHERE b.foreststatus27 IN (3,4,5))::numeric / NULLIF(mw.workdays, 0) AS waldecken_pro_feld_tag
+FROM base_records AS b
+JOIN monthly_workdays AS mw ON b.responsible_state = mw.responsible_state and b.last_survey_troop = mw.last_survey_troop and date_trunc('month', b.work_date) = mw.monat_date
+JOIN public.troop AS t ON b.last_survey_troop = t.id
+JOIN public.organizations AS o ON b.responsible_state = o.id
+GROUP BY o.name, t.name, t.is_control_troop, mw.monat_date, mw.workdays
+ORDER BY o.name, t.name, t.is_control_troop, mw.monat_date;
 $BODY$;
 
 COMMENT ON FUNCTION public.stat_erfasste_traktecken_pro_monat_nach_gnss_datum(text) IS

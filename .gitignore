@@ -65,3 +65,5 @@ __pycache__/
 *.pyc
 
 scripts/oneoff
+supabase/migrations/20261209090000_stat_overview_foreststatus_speedtest.sql
+supabase/migrations/20261209180000_erfasste_traktecken_pro_monat_nach_gnss_datum_speedtest.sql

@@ -85,12 +85,12 @@ select lil, cluster_name, plot_name, troop_name, kt, completed_at_survey_troop a
          where r.cluster_name < 1000000000 and (r.cluster_name not between 9999900 and 10000000) 
            and r.last_survey_troop is not null and r.completed_at_survey_troop is not null
            and r.gnss_measured_at is null
-           --  and (   r.responsible_administration::text = user_id 
-           --       or r.responsible_state::text = user_id 
-           --       or r.responsible_provider::text = user_id 
-           --       or r.last_survey_troop::text = user_id
-           --       or r.last_control_troop::text = user_id
-           --      )
+             and (   r.responsible_administration::text = user_id 
+                  or r.responsible_state::text = user_id 
+                  or r.responsible_provider::text = user_id 
+                  or r.last_survey_troop::text = user_id
+                  or r.last_control_troop::text = user_id
+                 )
       ) as a
  order by lil, cluster_name, plot_name;
 $BODY$;
